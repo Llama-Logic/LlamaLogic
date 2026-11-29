@@ -9,7 +9,7 @@ sealed class UpdateFolderState
         session.ArchiveChanged += Reset;
 
     /// <summary>
-    /// Gets or sets whether generated SimData is added for tuning whose changes reach SimData but has none
+    /// Gets or sets whether generated SimData is added for overrides whose changes reach SimData but have none, and for the mods' own tuning that has none where the game has SimData for every tuning of its class
     /// </summary>
     public bool AddMissingSimData { get; set; }
 
@@ -72,7 +72,7 @@ sealed class UpdateFolderState
     /// Gets which changes the update makes beyond the merges that need no judgment
     /// </summary>
     public TuningFolderUpdateOptions Options =>
-        new(RemoveOverridesThatDoNothing, TuningPackageSimDataChanges.Replace | TuningPackageSimDataChanges.Remove | (AddMissingSimData ? TuningPackageSimDataChanges.Add : TuningPackageSimDataChanges.None), AddedSimDataFixes);
+        new(RemoveOverridesThatDoNothing, TuningPackageSimDataChanges.Replace | TuningPackageSimDataChanges.Remove | (AddMissingSimData ? TuningPackageSimDataChanges.Add : TuningPackageSimDataChanges.None), AddMissingSimData ? AddedSimDataFixes | TuningPackageAddedSimDataFixes.AddMissingSimData : AddedSimDataFixes & ~TuningPackageAddedSimDataFixes.AddMissingSimData);
 
     /// <summary>
     /// Forgets everything

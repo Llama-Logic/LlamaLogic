@@ -102,13 +102,15 @@ public sealed class TuningPackageUpdate
 
         public TuningArchiveSnapshot Target { get; }
 
+        public ConcurrentDictionary<ulong, byte> SimDataInstances { get; } = new();
+
         public HashSet<ResourceType> TuningTypes { get; }
 
         public string GetText(TuningArchiveEntry entry) =>
             texts.GetOrAdd(entry.BlobId, _ => Archive.GetText(entry));
     }
 
-    internal sealed record AddedTuning(ResourceKey Key, string? Name, XDocument Document, ResourceKey? SimDataKey, SimDataModel? SimData, string? SimDataProblem, string? Text = null, bool HasByteOrderMark = false);
+    internal sealed record AddedTuning(ResourceKey Key, string? Name, XDocument Document, ResourceKey? SimDataKey, SimDataModel? SimData, string? SimDataProblem, string? Text = null, bool HasByteOrderMark = false, TuningSimDataClass? MissingSimData = null);
 
     internal static TuningPackageUpdate Analyze(Context context, string packagePath, TuningSimDataDrafter? simData, List<AddedTuning>? added, IProgress<TuningArchiveProgress>? progress, CancellationToken cancellationToken)
     {
@@ -117,6 +119,10 @@ public sealed class TuningPackageUpdate
         var keys = package.Keys.Where(key => context.TuningTypes.Contains(key.Type) && package.GetExplicitCompressionMode(key) is not CompressionMode.SetDeletedFlag).ToList();
         var getText = context.GetText;
         var overrides = new List<TuningPackageOverride>();
+        if (added is not null)
+            foreach (var key in package.Keys)
+                if (key.Type is ResourceType.SimData && package.GetExplicitCompressionMode(key) is not CompressionMode.SetDeletedFlag)
+                    context.SimDataInstances.TryAdd(key.FullInstance, 0);
         for (var index = 0; index < keys.Count; ++index)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -126,7 +132,7 @@ public sealed class TuningPackageUpdate
             if (versions.Count == 0)
             {
                 if (added is not null)
-                    CollectAddedTuning(package, key, added);
+                    CollectAddedTuning(package, key, simData, added);
                 continue;
             }
             var gameEntry = versions[^1].snapshot.Id == target.Id ? versions[^1].entry : null;
@@ -213,7 +219,7 @@ public sealed class TuningPackageUpdate
         return new(packagePath, target, simData, overrides);
     }
 
-    static void CollectAddedTuning(DataBasePackedFile package, ResourceKey key, List<AddedTuning> added)
+    static void CollectAddedTuning(DataBasePackedFile package, ResourceKey key, TuningSimDataDrafter? simData, List<AddedTuning> added)
     {
         XDocument document;
         string text;
@@ -235,6 +241,11 @@ public sealed class TuningPackageUpdate
         var simDataKey = package.Keys.Where(candidate => candidate.Type is ResourceType.SimData && candidate.FullInstance == key.FullInstance && package.GetExplicitCompressionMode(candidate) is not CompressionMode.SetDeletedFlag).Select(candidate => (ResourceKey?)candidate).FirstOrDefault();
         if (simDataKey is not { } existingKey)
         {
+            if (key.Type is not ResourceType.Tuning && document.Root is { Name.LocalName: "I" } root && root.Attribute("c")?.Value is { } instanceClass && simData?.GetSimDataClass(instanceClass) is { } simDataClass)
+            {
+                added.Add(new(key, name, document, new ResourceKey(ResourceType.SimData, simDataClass.Group, key.FullInstance), null, null, text, hasByteOrderMark, simDataClass));
+                return;
+            }
             if (key.Type is not ResourceType.Tuning)
                 document = new XDocument(new XElement("I", new XAttribute("n", name ?? string.Empty), new XAttribute("s", key.FullInstance.ToString(CultureInfo.InvariantCulture))));
             added.Add(new(key, name, document, null, null, null));
@@ -409,7 +420,7 @@ public sealed class TuningPackageUpdate
                 if (plan.SimData is { } repaired)
                 {
                     package.Set(item.Key, repaired, GetCompressionMode(package, item.Key));
-                    changes.Add(new(TuningPackageUpdateChangeKind.SimDataRepaired, item.Key, item.Name, plan.Message));
+                    changes.Add(new(item.Problems.HasFlag(TuningPackageAddedSimDataProblems.MissingSimData) ? TuningPackageUpdateChangeKind.SimDataAdded : TuningPackageUpdateChangeKind.SimDataRepaired, item.Key, item.Name, plan.Message));
                 }
             }
             await package.SaveAsAsync(path, cancellationToken: cancellationToken).ConfigureAwait(false);

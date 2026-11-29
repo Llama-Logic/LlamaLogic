@@ -125,7 +125,7 @@ static class UpdateReportWorkbook
             ("Updated for", update.Target.DisplayName),
             ("Last updated for", update.DeclaredBase?.DisplayName ?? "not said; worked out for each override"),
             ("Overrides that do nothing", options.RemoveOverridesThatDoNothing ? "removed" : "kept"),
-            ("Missing SimData", options.SimDataChanges.HasFlag(TuningPackageSimDataChanges.Add) ? "added" : "not added"),
+            ("Missing SimData", options.SimDataChanges.HasFlag(TuningPackageSimDataChanges.Add) || options.AddedSimDataFixes.HasFlag(TuningPackageAddedSimDataFixes.AddMissingSimData) ? "added" : "not added"),
             ("Own tuning's SimData", DescribeFixes(options.AddedSimDataFixes)),
             ("Updated copies", result is null ? "not written" : $"{result.Packages.Count(write => write.WrittenPath is not null):N0} written to {outputFolder}"),
             ("Made", DateTime.Now.ToString("f", CultureInfo.CurrentCulture))

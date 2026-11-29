@@ -382,6 +382,17 @@ static class TuningSimDataRepair
     }
 
     /// <summary>
+    /// Makes SimData for tuning that has none from the SimData <paramref name="generated"/> from it, when every column of it <paramref name="isReliable"/>
+    /// </summary>
+    /// <returns>The SimData, or why it couldn't be made</returns>
+    internal static (SimDataModel? simData, string? failure) Build(SimDataModel generated, Func<string, bool> isReliable)
+    {
+        if (generated.Schemas.SelectMany(schema => schema.Columns.Select(column => GetKey(schema.Name, column.Name))).FirstOrDefault(key => !isReliable(key)) is { } unreliable)
+            return (null, $"{unreliable} can't be generated reliably from the tuning");
+        return TryCopy(generated, generated.Version) is { } built ? (built, null) : (null, "SimData generated from it couldn't be written");
+    }
+
+    /// <summary>
     /// Makes the specified <paramref name="fixes"/> to the specified <paramref name="simData"/>, taking values only from columns of the SimData <paramref name="generated"/> from its tuning that <paramref name="isReliable"/>
     /// </summary>
     /// <returns>The fixed SimData, or why it couldn't be fixed, and, if the fixes asked to rebuild it from its tuning but it couldn't be, why</returns>

@@ -46,7 +46,12 @@ public enum TuningPackageAddedSimDataFixes
     AmendTuning = 32,
 
     /// <summary>
+    /// SimData generated from the tuning is added for tuning the package has no SimData for, when the game has SimData for every tuning of its instance class and every column of it can be generated reliably
+    /// </summary>
+    AddMissingSimData = 64,
+
+    /// <summary>
     /// All of the fixes
     /// </summary>
-    All = AddMissingColumns | CorrectColumnTypes | RemoveExtraColumns | CorrectSchemaHashes | MatchTuning | AmendTuning
+    All = AddMissingColumns | CorrectColumnTypes | RemoveExtraColumns | CorrectSchemaHashes | MatchTuning | AmendTuning | AddMissingSimData
 }

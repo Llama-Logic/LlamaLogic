@@ -15,9 +15,11 @@ public sealed class TuningSimDataDrafter
         this.snapshot = snapshot;
         this.descriptions = descriptions;
         this.generator = generator;
+        simDataClasses = new(LearnSimDataClasses, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     readonly TuningArchiveFile archive;
+    readonly Lazy<IReadOnlyDictionary<string, TuningSimDataClass>> simDataClasses;
     readonly TuningDescriptionSet descriptions;
     readonly SimDataGenerator generator;
     readonly List<SimDataModel> layouts = [];
@@ -123,6 +125,45 @@ public sealed class TuningSimDataDrafter
         }
         var reliable = observations;
         return key => reliable.TryGetValue(key, out var counts) && counts.same > 0 && counts.different == 0;
+    }
+
+    /// <summary>
+    /// Gets the group and version of the SimData the game has for every tuning of the specified <paramref name="instanceClass"/>, and how many tunings that is, or <see langword="null"/> if any of its tunings lacks SimData or the snapshot has none of its tunings
+    /// </summary>
+    internal TuningSimDataClass? GetSimDataClass(string instanceClass) =>
+        simDataClasses.Value.TryGetValue(instanceClass, out var simDataClass) ? simDataClass : null;
+
+    IReadOnlyDictionary<string, TuningSimDataClass> LearnSimDataClasses()
+    {
+        var simDataByInstance = archive.GetEntries(snapshot, TuningArchiveResourceKind.SimData).GroupBy(entry => entry.Instance).ToDictionary(group => group.Key, group => (IReadOnlyList<TuningArchiveEntry>)[.. group]);
+        var byClass = new Dictionary<string, (List<TuningArchiveEntry> simData, int without)>(StringComparer.Ordinal);
+        foreach (var tuning in archive.GetEntries(snapshot, TuningArchiveResourceKind.Tuning))
+        {
+            if (tuning.Type == ResourceType.Tuning || tuning.Class is not { } instanceClass)
+                continue;
+            if (!byClass.TryGetValue(instanceClass, out var counts))
+                byClass[instanceClass] = counts = ([], 0);
+            if (simDataByInstance.TryGetValue(tuning.Instance, out var candidates) && FindSimData(tuning, candidates) is { } simDataEntry)
+                counts.simData.Add(simDataEntry);
+            else
+                byClass[instanceClass] = (counts.simData, counts.without + 1);
+        }
+        var classes = new Dictionary<string, TuningSimDataClass>(StringComparer.Ordinal);
+        foreach (var (instanceClass, (simData, without)) in byClass)
+        {
+            if (without > 0 || simData.Count == 0)
+                continue;
+            var group = simData.GroupBy(entry => entry.Group).OrderByDescending(entries => entries.Count()).ThenBy(entries => entries.Key).First().Key;
+            try
+            {
+                var sample = SimDataModel.FromXml(XDocument.Parse(archive.GetText(simData.First(entry => entry.Group == group))));
+                classes[instanceClass] = new(instanceClass, group, sample.Version, simData.Count);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or XmlException)
+            {
+            }
+        }
+        return classes;
     }
 
     internal static string GetComparable(SimDataModel simData)

@@ -139,53 +139,61 @@
                             </MudStack>
                         }
                     </div>
-                    @if (State.GetMerge(selected) is { Conflicts.Count: > 0 } merge)
+                    @if (State.GetMerge(selected) is { Conflicts.Count: > 0 } || semantic is { Count: > 0 })
                     {
-                        <div class="ta-changes ta-conflicts">
-                            @foreach (var conflict in merge.Conflicts)
+                        <div class="ta-update-lists" style="@ListsStyle">
+                            @if (State.GetMerge(selected) is { Conflicts.Count: > 0 } merge)
                             {
-                                <div class="ta-conflict">
-                                    <MudToggleGroup T="TuningMergeChoice" Value="GetChoice(selected, conflict)" ValueChanged="choice => OnResolveAsync(conflict, choice)" Size="Size.Small" Color="Color.Warning">
-                                        <MudToggleItem Value="TuningMergeChoice.Game" Text="Game's" />
-                                        <MudToggleItem Value="TuningMergeChoice.Mod" Text="Mod's" />
-                                    </MudToggleGroup>
-                                    <span class="ta-mono ta-ellipsis" title="@conflict.Path">@conflict.Path</span>
-                                    <span class="ta-conflict-values">
-                                        <span>@GetLabel(conflict.Kind)</span>
-                                        <span class="ta-mono" title="@conflict.Mod">mod: @Truncate(conflict.Mod ?? "(removed)", 100)</span>
-                                        <span class="ta-mono" title="@conflict.Game">game: @Truncate(conflict.Game ?? "(removed)", 100)</span>
-                                    </span>
+                                <div class="ta-changes ta-conflicts">
+                                    @foreach (var conflict in merge.Conflicts)
+                                    {
+                                        <div class="ta-conflict" title="Show it in the comparison" @onclick="() => RevealConflictAsync(conflict)">
+                                            <span @onclick:stopPropagation="true">
+                                                <MudToggleGroup T="TuningMergeChoice" Value="GetChoice(selected, conflict)" ValueChanged="choice => OnResolveAsync(conflict, choice)" Size="Size.Small" Color="Color.Warning">
+                                                    <MudToggleItem Value="TuningMergeChoice.Game" Text="@GetChoiceLabel(conflict.Kind, TuningMergeChoice.Game)" />
+                                                    <MudToggleItem Value="TuningMergeChoice.Mod" Text="@GetChoiceLabel(conflict.Kind, TuningMergeChoice.Mod)" />
+                                                </MudToggleGroup>
+                                            </span>
+                                            <span class="ta-mono ta-ellipsis" title="@conflict.Path">@conflict.Path</span>
+                                            <span class="ta-conflict-values">
+                                                <span>@GetLabel(conflict.Kind)</span>
+                                                <span class="ta-mono" title="@conflict.Mod">mod: @Truncate(conflict.Mod ?? "(removed)", 100)</span>
+                                                <span class="ta-mono" title="@conflict.Game">game: @Truncate(conflict.Game ?? "(removed)", 100)</span>
+                                            </span>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            @if (semantic is { Count: > 0 })
+                            {
+                                <div class="ta-changes">
+                                    @foreach (var change in semantic)
+                                    {
+                                        <div class="ta-change" @onclick="() => RevealAsync(change)">
+                                            <span>@change.Kind</span>
+                                            <span class="ta-mono" style="overflow: hidden; text-overflow: ellipsis">@change.Path</span>
+                                            <span class="ta-values">
+                                                @if (change.OldValue is not null)
+                                                {
+                                                    <span class="ta-old">@Truncate(change.OldValue, 120)</span>
+                                                }
+                                                @if (change.OldValue is not null && change.NewValue is not null)
+                                                {
+                                                    <span> → </span>
+                                                }
+                                                @if (change.NewValue is not null)
+                                                {
+                                                    <span class="ta-new">@Truncate(change.NewValue, 120)</span>
+                                                }
+                                            </span>
+                                        </div>
+                                    }
                                 </div>
                             }
                         </div>
+                        <RowSplitter Resized="OnListsResized" />
                     }
-                    @if (semantic is { Count: > 0 })
-                    {
-                        <div class="ta-changes">
-                            @foreach (var change in semantic)
-                            {
-                                <div class="ta-change" @onclick="() => RevealAsync(change)">
-                                    <span>@change.Kind</span>
-                                    <span class="ta-mono" style="overflow: hidden; text-overflow: ellipsis">@change.Path</span>
-                                    <span class="ta-values">
-                                        @if (change.OldValue is not null)
-                                        {
-                                            <span class="ta-old">@Truncate(change.OldValue, 120)</span>
-                                        }
-                                        @if (change.OldValue is not null && change.NewValue is not null)
-                                        {
-                                            <span> → </span>
-                                        }
-                                        @if (change.NewValue is not null)
-                                        {
-                                            <span class="ta-new">@Truncate(change.NewValue, 120)</span>
-                                        }
-                                    </span>
-                                </div>
-                            }
-                        </div>
-                    }
-                    else if (semantic is { Count: 0 })
+                    @if (semantic is { Count: 0 })
                     {
                         <MudText Typo="Typo.body2" Class="px-4 py-2">@GetNoDifferencesText()</MudText>
                     }
@@ -222,6 +230,12 @@
     string modifiedText = string.Empty;
     DiffView? diffView;
     int detailVersion;
+    double? listsHeight;
+    XElement? originalRoot;
+    XElement? modifiedRoot;
+
+    string? ListsStyle =>
+        listsHeight is { } height ? string.Create(CultureInfo.InvariantCulture, $"height: {height:0}px; max-height: calc(100% - 160px)") : null;
 
     TuningArchiveSnapshot? Target =>
         Session.GetSnapshot(State.TargetId);
@@ -229,8 +243,12 @@
     string ListKey =>
         $"{State.Update?.PackagePath}:{State.Update?.Target.Id}:{string.Join(',', State.Outcomes.Order())}";
 
-    protected override void OnInitialized() =>
+    protected override void OnInitialized()
+    {
         Session.Changed += OnSessionChanged;
+        if (double.TryParse(Session.Platform.GetSetting("UpdateListsHeight"), NumberStyles.Float, CultureInfo.InvariantCulture, out var height))
+            listsHeight = height;
+    }
 
     public void Dispose() =>
         Session.Changed -= OnSessionChanged;
@@ -290,6 +308,67 @@
             TuningMergeConflictKind.TooLarge => "list too large to align",
             _ => "both changed"
         };
+
+    static string GetChoiceLabel(TuningMergeConflictKind kind, TuningMergeChoice choice) =>
+        (kind, choice) switch
+        {
+            (TuningMergeConflictKind.ModRemovedGameChanged, TuningMergeChoice.Game) => "Keep the game's",
+            (TuningMergeConflictKind.ModRemovedGameChanged, _) => "Remove it",
+            (TuningMergeConflictKind.GameRemovedModChanged, TuningMergeChoice.Game) => "Remove it",
+            (TuningMergeConflictKind.GameRemovedModChanged, _) => "Keep the mod's",
+            (TuningMergeConflictKind.TooLarge, TuningMergeChoice.Game) => "Game's list",
+            (TuningMergeConflictKind.TooLarge, _) => "Mod's list",
+            (_, TuningMergeChoice.Game) => "Game's",
+            _ => "Mod's"
+        };
+
+    static int FindLine(XElement? root, string path)
+    {
+        if (root is null)
+            return 0;
+        var attribute = path.IndexOf('@', StringComparison.Ordinal);
+        var candidate = attribute >= 0 ? path[..attribute] : path;
+        while (candidate.Length > 0 && TuningXml.FindElement(root, candidate) is null)
+        {
+            var cut = candidate.LastIndexOfAny(['.', '[']);
+            candidate = cut < 0 ? string.Empty : candidate[..cut];
+        }
+        var element = candidate.Length > 0 ? TuningXml.FindElement(root, candidate)! : root;
+        return element is IXmlLineInfo lineInfo && lineInfo.HasLineInfo() ? lineInfo.LineNumber : 0;
+    }
+
+    static XElement? ParseRoot(string text)
+    {
+        try
+        {
+            return text.Length > 0 ? TuningXml.Parse(text).Root : null;
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
+    }
+
+    async Task RevealConflictAsync(TuningMergeConflict conflict)
+    {
+        if (diffView is null)
+            return;
+        var (original, modified) = (originalText, modifiedText);
+        var (originalLine, modifiedLine) = await Task.Run(() =>
+        {
+            originalRoot ??= ParseRoot(original);
+            modifiedRoot ??= ParseRoot(modified);
+            return (FindLine(originalRoot, conflict.Path), FindLine(modifiedRoot, conflict.Path));
+        });
+        if (ReferenceEquals(original, originalText) && ReferenceEquals(modified, modifiedText))
+            await diffView.RevealAsync(originalLine, modifiedLine);
+    }
+
+    void OnListsResized(double? height)
+    {
+        listsHeight = height;
+        Session.Platform.SetSetting("UpdateListsHeight", height?.ToString("0", CultureInfo.InvariantCulture));
+    }
 
     static string GetSimDataSuffix(TuningPackageOverride item) =>
         item.SimData switch
@@ -446,6 +525,8 @@
             _ => (item.ModText ?? string.Empty, baseSnapshot, GetResultText(item), update.Target)
         };
         semantic = null;
+        originalRoot = null;
+        modifiedRoot = null;
         originalAnnotations = null;
         modifiedAnnotations = null;
         StateHasChanged();
@@ -493,6 +574,8 @@
         if (State.GetDecision(item) is UpdateDecision.Keep && item.Outcome is TuningPackageOverrideOutcome.Conflicted && !State.Decisions.ContainsKey(item.Key))
             State.Decisions[item.Key] = UpdateDecision.Merge;
         await RefreshDetailAsync();
+        if (State.GetMerge(item)?.Conflicts.FirstOrDefault(candidate => candidate.Index == conflict.Index) is { } remerged)
+            await RevealConflictAsync(remerged);
     }
 
     async Task SaveAsync()

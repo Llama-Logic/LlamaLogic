@@ -231,7 +231,9 @@
         var actions = new List<string>();
         if (plan.ChangesTuning)
             actions.Add("amends its tuning");
-        if (plan.ChangesSimData)
+        if (plan.ChangesSimData && plan.Fixed.HasFlag(TuningPackageAddedSimDataProblems.MissingSimData))
+            actions.Add("adds its SimData");
+        else if (plan.ChangesSimData)
             actions.Add(State.Options.AddedSimDataFixes.HasFlag(TuningPackageAddedSimDataFixes.MatchTuning) && plan.Fixed.HasFlag(TuningPackageAddedSimDataProblems.Values) && !plan.ChangesTuning ? "rebuilds its SimData from its tuning" : "fixes its SimData");
         return actions.Count == 0 ? string.Empty : $"the update {string.Join(" and ", actions)}";
     }

@@ -35,20 +35,30 @@ public class TuningFolderUpdateAddedSimDataTests
     static object? GetValue(SimDataModel simData, string column) =>
         simData.Instances.Single().Object[column];
 
-    static async Task<TuningFolderUpdate> AnalyzeAsync(TemporaryDirectory directory, TuningArchiveFile archive, TuningDescriptionSet set, SimDataModel modSimData, bool scriptBeside = false, string? gameSimDataTuning = null, string gameTuning = BuffSad, string? addedTuning = null)
+    static async Task<TuningFolderUpdate> AnalyzeAsync(TemporaryDirectory directory, TuningArchiveFile archive, TuningDescriptionSet set, SimDataModel? modSimData, bool scriptBeside = false, string? gameSimDataTuning = null, string gameTuning = BuffSad, string? addedTuning = null, IReadOnlyDictionary<string, string>? moreGameFiles = null, bool simDataInAnotherPackage = false)
     {
-        var snapshot = (await archive.ImportFolderAsync(directory.WriteFiles("tuning", new Dictionary<string, string>
+        var gameFiles = new Dictionary<string, string>
         {
             ["BG/Buff_Sad.xml"] = gameTuning,
             ["BG/545AC67A!0017E8F6!00000000000000C9.Buff_Sad.SimData.xml"] = Generate(set, gameSimDataTuning ?? gameTuning).ToXml().ToString()
-        }), "1.0.1.1000")).Snapshot;
+        };
+        foreach (var (path, content) in moreGameFiles ?? new Dictionary<string, string>())
+            gameFiles[path] = content;
+        var snapshot = (await archive.ImportFolderAsync(directory.WriteFiles("tuning", gameFiles), "1.0.1.1000")).Snapshot;
         var mods = directory.GetPath("Mods");
         Directory.CreateDirectory(Path.Combine(mods, "Creator"));
         using (var package = new DataBasePackedFile())
         {
             package.Set(tuningKey, addedTuning ?? AddedBuff());
-            package.Set(simDataKey, modSimData);
+            if (modSimData is not null && !simDataInAnotherPackage)
+                package.Set(simDataKey, modSimData);
             package.SaveAs(Path.Combine(mods, "Creator", "Added.package"));
+        }
+        if (modSimData is not null && simDataInAnotherPackage)
+        {
+            using var package = new DataBasePackedFile();
+            package.Set(simDataKey, modSimData);
+            package.SaveAs(Path.Combine(mods, "Creator", "Added SimData.package"));
         }
         if (scriptBeside)
             directory.WriteFile("Mods/Creator/Added.ts4script", "script");
@@ -222,5 +232,64 @@ public class TuningFolderUpdateAddedSimDataTests
         using var archive = TuningArchiveFile.Open(directory.GetPath("Tuning.tuningarchive"));
         var update = await AnalyzeAsync(directory, archive, set, Generate(set, AddedBuff()));
         Assert.AreEqual(0, update.Packages.Count);
+    }
+
+    [TestMethod]
+    public async Task OwnTuningWithoutSimDataIsFoundWhenTheGameHasSimDataForEveryTuningOfItsClass()
+    {
+        using var set = OpenNewDescriptions();
+        using var directory = new TemporaryDirectory();
+        using var archive = TuningArchiveFile.Open(directory.GetPath("Tuning.tuningarchive"));
+        var update = await AnalyzeAsync(directory, archive, set, null);
+        var item = update.Packages.Single().AddedSimData.Single();
+        Assert.AreEqual(TuningPackageAddedSimDataProblems.MissingSimData, item.Problems);
+        Assert.AreEqual(simDataKey, item.Key);
+        Assert.AreEqual(tuningKey, item.TuningKey);
+        StringAssert.Contains(item.Message, "the game has SimData for each of its Buff tunings (1)");
+        Assert.IsTrue(TuningFolderUpdate.NeedsCreator(item, new()));
+        Assert.IsFalse(item.Plan(TuningPackageAddedSimDataFixes.AddMissingColumns).ChangesSimData);
+        Assert.IsFalse(TuningFolderUpdate.NeedsCreator(item, new(AddedSimDataFixes: TuningPackageAddedSimDataFixes.AddMissingSimData)));
+        var result = await update.WriteAsync(directory.GetPath("Mods (updated)"), new(AddedSimDataFixes: TuningPackageAddedSimDataFixes.AddMissingSimData), false);
+        var write = result.Packages.Single();
+        Assert.AreEqual(TuningPackageUpdateChangeKind.SimDataAdded, write.Changes.Single().Kind);
+        using var updated = new DataBasePackedFile(write.WrittenPath!, true);
+        Assert.AreEqual(AddedBuff(), updated.GetText(tuningKey));
+        Assert.AreEqual(Generate(set, AddedBuff()).ToXml().ToString(), updated.GetSimData(simDataKey).ToXml().ToString());
+        StringAssert.Contains(update.GetReport(new(AddedSimDataFixes: TuningPackageAddedSimDataFixes.AddMissingSimData), result.Packages), "SimData added");
+    }
+
+    [TestMethod]
+    public async Task OwnTuningWithoutSimDataIsNotListedWhenSomeOfTheGamesTuningOfItsClassHasNone()
+    {
+        using var set = OpenNewDescriptions();
+        using var directory = new TemporaryDirectory();
+        using var archive = TuningArchiveFile.Open(directory.GetPath("Tuning.tuningarchive"));
+        var buffGlad = BuffSad.Replace("Buff_Sad", "Buff_Glad", StringComparison.Ordinal).Replace("s=\"201\"", "s=\"202\"", StringComparison.Ordinal);
+        var update = await AnalyzeAsync(directory, archive, set, null, moreGameFiles: new Dictionary<string, string> { ["BG/Buff_Glad.xml"] = buffGlad });
+        Assert.AreEqual(0, update.Packages.Count);
+    }
+
+    [TestMethod]
+    public async Task SimDataForOwnTuningInAnotherPackageOfTheFolderIsNotMissing()
+    {
+        using var set = OpenNewDescriptions();
+        using var directory = new TemporaryDirectory();
+        using var archive = TuningArchiveFile.Open(directory.GetPath("Tuning.tuningarchive"));
+        var update = await AnalyzeAsync(directory, archive, set, Generate(set, AddedBuff()), simDataInAnotherPackage: true);
+        Assert.AreEqual(0, update.Packages.Count);
+    }
+
+    [TestMethod]
+    public async Task MissingSimDataIsNotAddedWhenAColumnCannotBeGeneratedReliably()
+    {
+        using var set = OpenNewDescriptions();
+        using var directory = new TemporaryDirectory();
+        using var archive = TuningArchiveFile.Open(directory.GetPath("Tuning.tuningarchive"));
+        var update = await AnalyzeAsync(directory, archive, set, null, gameSimDataTuning: BuffSad.Replace(">2<", ">9<", StringComparison.Ordinal));
+        var item = update.Packages.Single().AddedSimData.Single();
+        var plan = item.Plan(TuningPackageAddedSimDataFixes.AddMissingSimData);
+        Assert.IsFalse(plan.ChangesSimData);
+        StringAssert.Contains(plan.Message, "Buff.mood_weight can't be generated reliably");
+        Assert.IsTrue(TuningFolderUpdate.NeedsCreator(item, new(AddedSimDataFixes: TuningPackageAddedSimDataFixes.All)));
     }
 }

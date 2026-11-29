@@ -5,6 +5,7 @@ window.epicTuningTime = (function () {
     const hookedEditors = new WeakSet();
     const trackedScrolls = new WeakSet();
     const trackedViewStates = new WeakSet();
+    const diffNavigations = new WeakMap();
 
     function getEditor(id) {
         return window.blazorMonaco.editor.getEditor(id, true);
@@ -104,6 +105,87 @@ window.epicTuningTime = (function () {
                 activate(ed, ed.getPosition());
             }
         });
+    }
+
+    function getChangeLine(change, modified) {
+        const start = modified ? change.modifiedStartLineNumber : change.originalStartLineNumber;
+        const end = modified ? change.modifiedEndLineNumber : change.originalEndLineNumber;
+        return end === 0 ? Math.max(start, 1) : start;
+    }
+
+    function findChangeBefore(changes, line, modified) {
+        let index = -1;
+        for (let i = 0; i < changes.length && getChangeLine(changes[i], modified) <= line; ++i) {
+            index = i;
+        }
+        return index;
+    }
+
+    function updateDiffCounter(editor, navigation) {
+        if (!navigation.counter) {
+            return;
+        }
+        const count = (editor.getLineChanges() || []).length;
+        navigation.counter.textContent = count === 0
+            ? "No differences"
+            : navigation.current !== null && navigation.current < count
+                ? (navigation.current + 1).toLocaleString() + " of " + count.toLocaleString()
+                : count.toLocaleString() + (count === 1 ? " difference" : " differences");
+    }
+
+    function revealChange(editor, navigation, change) {
+        const modifiedEditor = editor.getModifiedEditor();
+        const originalEditor = editor.getOriginalEditor();
+        navigation.moving = true;
+        try {
+            if (change.modifiedEndLineNumber > 0) {
+                const model = modifiedEditor.getModel();
+                modifiedEditor.setSelection(new monaco.Range(change.modifiedStartLineNumber, 1, change.modifiedEndLineNumber, model.getLineMaxColumn(change.modifiedEndLineNumber)));
+                modifiedEditor.revealLinesInCenter(change.modifiedStartLineNumber, change.modifiedEndLineNumber);
+                modifiedEditor.focus();
+            } else {
+                const model = originalEditor.getModel();
+                originalEditor.setSelection(new monaco.Range(change.originalStartLineNumber, 1, change.originalEndLineNumber, model.getLineMaxColumn(change.originalEndLineNumber)));
+                originalEditor.revealLinesInCenter(change.originalStartLineNumber, change.originalEndLineNumber);
+                originalEditor.focus();
+            }
+        } finally {
+            navigation.moving = false;
+        }
+    }
+
+    function revealDiffLines(editor, originalLine, modifiedLine) {
+        const inner = modifiedLine ? editor.getModifiedEditor() : originalLine ? editor.getOriginalEditor() : null;
+        const line = modifiedLine || originalLine;
+        const model = inner ? inner.getModel() : null;
+        if (!model || line > model.getLineCount()) {
+            return;
+        }
+        inner.revealLineInCenter(line);
+        inner.setSelection(new monaco.Range(line, 1, line, model.getLineMaxColumn(line)));
+    }
+
+    function navigateDiff(editor, next) {
+        const navigation = diffNavigations.get(editor);
+        const changes = editor.getLineChanges() || [];
+        if (!navigation || changes.length === 0) {
+            return;
+        }
+        let index;
+        if (navigation.current !== null && navigation.current < changes.length) {
+            index = navigation.current + (next ? 1 : -1);
+        } else {
+            const modified = navigation.side !== "original";
+            const inner = modified ? editor.getModifiedEditor() : editor.getOriginalEditor();
+            const position = inner.getPosition();
+            const line = position ? position.lineNumber : 0;
+            const before = findChangeBefore(changes, line, modified);
+            index = next ? before + 1 : before >= 0 && getChangeLine(changes[before], modified) === line ? before - 1 : before;
+        }
+        index = (index + changes.length) % changes.length;
+        navigation.current = index;
+        revealChange(editor, navigation, changes[index]);
+        updateDiffCounter(editor, navigation);
     }
 
     function applyDecorations(editor, annotations) {
@@ -484,15 +566,63 @@ window.epicTuningTime = (function () {
             if (!editor) {
                 return;
             }
-            if (modifiedLine) {
-                const modifiedEditor = editor.getModifiedEditor();
-                modifiedEditor.revealLineInCenter(modifiedLine);
-                modifiedEditor.setSelection(new monaco.Range(modifiedLine, 1, modifiedLine, modifiedEditor.getModel().getLineMaxColumn(modifiedLine)));
-            } else if (originalLine) {
-                const originalEditor = editor.getOriginalEditor();
-                originalEditor.revealLineInCenter(originalLine);
-                originalEditor.setSelection(new monaco.Range(originalLine, 1, originalLine, originalEditor.getModel().getLineMaxColumn(originalLine)));
+            const navigation = diffNavigations.get(editor);
+            if (navigation) {
+                navigation.current = null;
+                navigation.side = modifiedLine ? "modified" : "original";
+                navigation.pendingReveal = { originalLine: originalLine, modifiedLine: modifiedLine, until: Date.now() + 3000 };
+                updateDiffCounter(editor, navigation);
             }
+            revealDiffLines(editor, originalLine, modifiedLine);
+        },
+        navigateDiff: function (editorId, next) {
+            const editor = getEditor(editorId);
+            if (editor && editor.getModel()) {
+                navigateDiff(editor, next);
+            }
+        },
+        setDiffHideUnchanged: function (editorId, hide) {
+            const editor = getEditor(editorId);
+            if (editor) {
+                editor.updateOptions({ hideUnchangedRegions: { enabled: hide } });
+            }
+        },
+        trackDiffNavigation: function (editorId, counter, hideUnchanged) {
+            const editor = getEditor(editorId);
+            if (!editor || diffNavigations.has(editor)) {
+                return;
+            }
+            const navigation = { counter: counter, current: null, moving: false, pendingReveal: null, side: "modified" };
+            diffNavigations.set(editor, navigation);
+            editor.updateOptions({ hideUnchangedRegions: { enabled: hideUnchanged } });
+            editor.onDidUpdateDiff(function () {
+                navigation.current = null;
+                const pending = navigation.pendingReveal;
+                navigation.pendingReveal = null;
+                if (pending && Date.now() < pending.until) {
+                    revealDiffLines(editor, pending.originalLine, pending.modifiedLine);
+                }
+                updateDiffCounter(editor, navigation);
+            });
+            for (const [side, inner] of [["original", editor.getOriginalEditor()], ["modified", editor.getModifiedEditor()]]) {
+                inner.onDidFocusEditorText(function () {
+                    navigation.side = side;
+                });
+                inner.onDidChangeCursorPosition(function (e) {
+                    if (navigation.moving || e.source === "api" || navigation.current === null) {
+                        return;
+                    }
+                    navigation.current = null;
+                    updateDiffCounter(editor, navigation);
+                });
+                inner.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.DownArrow, function () {
+                    navigateDiff(editor, true);
+                });
+                inner.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.UpArrow, function () {
+                    navigateDiff(editor, false);
+                });
+            }
+            updateDiffCounter(editor, navigation);
         },
         findLine: function (editorId, pattern) {
             const editor = getEditor(editorId);
@@ -561,6 +691,43 @@ window.epicTuningTime = (function () {
             if (editor && viewState) {
                 editor.restoreViewState(JSON.parse(viewState));
             }
+        },
+        trackRowSplitter: function (handle, dotnetRef) {
+            handle.addEventListener("pointerdown", function (e) {
+                const target = handle.previousElementSibling;
+                if (!target || e.button !== 0) {
+                    return;
+                }
+                e.preventDefault();
+                handle.setPointerCapture(e.pointerId);
+                handle.classList.add("dragging");
+                const startY = e.clientY;
+                const startHeight = target.getBoundingClientRect().height;
+                const available = handle.parentElement.getBoundingClientRect().height;
+                const move = function (m) {
+                    target.style.height = Math.max(48, Math.min(available - 160, startHeight + m.clientY - startY)) + "px";
+                    target.style.maxHeight = "calc(100% - 160px)";
+                };
+                const up = function (u) {
+                    handle.releasePointerCapture(u.pointerId);
+                    handle.classList.remove("dragging");
+                    handle.removeEventListener("pointermove", move);
+                    handle.removeEventListener("pointerup", up);
+                    handle.removeEventListener("pointercancel", up);
+                    dotnetRef.invokeMethodAsync("OnResized", target.getBoundingClientRect().height).catch(function () { });
+                };
+                handle.addEventListener("pointermove", move);
+                handle.addEventListener("pointerup", up);
+                handle.addEventListener("pointercancel", up);
+            });
+            handle.addEventListener("dblclick", function () {
+                const target = handle.previousElementSibling;
+                if (target) {
+                    target.style.height = "";
+                    target.style.maxHeight = "";
+                }
+                dotnetRef.invokeMethodAsync("OnResized", null).catch(function () { });
+            });
         },
         trackScroll: function (element, dotnetRef) {
             if (!element || trackedScrolls.has(element)) {

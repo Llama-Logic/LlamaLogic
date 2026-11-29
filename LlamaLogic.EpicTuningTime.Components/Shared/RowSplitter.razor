@@ -1,0 +1,30 @@
+@implements IDisposable
+@inject IJSRuntime JS
+
+<div class="ta-row-splitter" @ref="element" title="Drag to resize; double-click to reset"></div>
+
+@code {
+    ElementReference element;
+    DotNetObjectReference<RowSplitter>? self;
+
+    /// <summary>
+    /// Raised with the height, in pixels, the element above the splitter was dragged to, or <see langword="null"/> when it was reset
+    /// </summary>
+    [Parameter]
+    public EventCallback<double?> Resized { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        self = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("epicTuningTime.trackRowSplitter", element, self);
+    }
+
+    [JSInvokable]
+    public Task OnResized(double? height) =>
+        Resized.InvokeAsync(height);
+
+    public void Dispose() =>
+        self?.Dispose();
+}

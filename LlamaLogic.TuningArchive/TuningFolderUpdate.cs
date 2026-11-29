@@ -115,7 +115,7 @@ public sealed class TuningFolderUpdate
                         if (index % 25 == 0)
                             progress?.Report(new("Checking the SimData of the mods' own tuning", index, paths.Count));
                         var items = new List<TuningPackageAddedSimData>();
-                        foreach (var group in (results[index].added ?? []).Where(tuning => tuning.SimDataKey is not null).GroupBy(tuning => tuning.SimDataKey!.Value))
+                        foreach (var group in (results[index].added ?? []).Where(tuning => tuning.SimDataKey is not null && (tuning.MissingSimData is null || !context.SimDataInstances.ContainsKey(tuning.Key.FullInstance))).GroupBy(tuning => tuning.SimDataKey!.Value))
                         {
                             var tuning = group.First();
                             var simDataKey = group.Key;
@@ -133,6 +133,16 @@ public sealed class TuningFolderUpdate
                                 catch (Exception exception) when (exception is SimDataGenerationException or InvalidDataException or InvalidOperationException or XmlException or ArgumentException)
                                 {
                                     problem = $"SimData couldn't be generated from its tuning ({exception.Message})";
+                                }
+                            else if (tuning.MissingSimData is { } simDataClass && problem is null)
+                                try
+                                {
+                                    generated = generator.Generate(tuning.Document);
+                                    generated.Version = simDataClass.Version;
+                                }
+                                catch (Exception exception) when (exception is SimDataGenerationException or InvalidDataException or InvalidOperationException or XmlException or ArgumentException)
+                                {
+                                    problem = $"the game has SimData for every tuning of its class, but SimData couldn't be generated from its tuning ({exception.Message})";
                                 }
                             IReadOnlyList<(string name, string value)> leftOut = [];
                             ReadOnlyMemory<byte>? amendedTuning = null;
@@ -168,7 +178,7 @@ public sealed class TuningFolderUpdate
                                     break;
                                 }
                             }
-                            var item = new TuningPackageAddedSimData(simDataKey, tuning.Key, tuning.Name, hasScript, problem, tuning.SimData, generated, isReliable, simData.IsSet, leftOut, amendedTuning, amendedGenerated);
+                            var item = new TuningPackageAddedSimData(simDataKey, tuning.Key, tuning.Name, hasScript, problem, tuning.SimData, generated, isReliable, simData.IsSet, leftOut, amendedTuning, amendedGenerated, tuning.MissingSimData);
                             if (item.Problems is not TuningPackageAddedSimDataProblems.None)
                                 items.Add(item);
                         }
@@ -254,6 +264,8 @@ public sealed class TuningFolderUpdate
     static string GetProblemsText(TuningPackageAddedSimDataProblems problems)
     {
         var parts = new List<string>();
+        if (problems.HasFlag(TuningPackageAddedSimDataProblems.MissingSimData))
+            parts.Add("no SimData");
         if (problems.HasFlag(TuningPackageAddedSimDataProblems.Unchecked))
             parts.Add("not checked");
         if (problems.HasFlag(TuningPackageAddedSimDataProblems.MissingColumns))
@@ -351,7 +363,7 @@ public sealed class TuningFolderUpdate
                     NeedsCreator(item, options),
                     write is null ? string.Empty
                         : write.Skipped is { } skipped ? $"not written: {skipped}"
-                        : string.Join("; ", write.Changes.Where(change => (change.Kind is TuningPackageUpdateChangeKind.SimDataRepaired && change.Key == item.Key) || (change.Kind is TuningPackageUpdateChangeKind.TuningAmended && change.Key == item.TuningKey)).Select(change => GetDoneText(change.Kind)).Distinct()),
+                        : string.Join("; ", write.Changes.Where(change => (change.Kind is TuningPackageUpdateChangeKind.SimDataRepaired or TuningPackageUpdateChangeKind.SimDataAdded && change.Key == item.Key) || (change.Kind is TuningPackageUpdateChangeKind.TuningAmended && change.Key == item.TuningKey)).Select(change => GetDoneText(change.Kind)).Distinct()),
                     string.Empty,
                     string.Empty,
                     string.Empty,

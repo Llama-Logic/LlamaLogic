@@ -1,8 +1,22 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
+@inject TuningArchiveSession Session
 
-<div class="ta-editor-host">
-    <StandaloneDiffEditor Id="@editorId" CssClass="ta-editor" ConstructionOptions="GetOptions" OnDidInit="OnDidInitAsync" />
+<div class="ta-diff">
+    <div class="ta-diff-toolbar">
+        <MudTooltip Text="Previous difference (Alt+↑)">
+            <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowUp" Size="Size.Small" OnClick="() => NavigateAsync(false)" aria-label="Previous difference" />
+        </MudTooltip>
+        <MudTooltip Text="Next difference (Alt+↓)">
+            <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowDown" Size="Size.Small" OnClick="() => NavigateAsync(true)" aria-label="Next difference" />
+        </MudTooltip>
+        <span class="ta-mono ta-diff-counter" @ref="counter"></span>
+        <MudSpacer />
+        <MudSwitch T="bool" Value="hideUnchanged" ValueChanged="OnHideUnchangedChangedAsync" Label="Fold what's the same" Size="Size.Small" Color="Color.Primary" />
+    </div>
+    <div class="ta-editor-host">
+        <StandaloneDiffEditor Id="@editorId" CssClass="ta-editor" ConstructionOptions="GetOptions" OnDidInit="OnDidInitAsync" />
+    </div>
 </div>
 
 @code {
@@ -18,6 +32,8 @@
     DotNetObjectReference<DiffSide>? originalSide;
     DotNetObjectReference<DiffSide>? modifiedSide;
     DotNetObjectReference<DiffView>? self;
+    ElementReference counter;
+    bool hideUnchanged = true;
 
     [Parameter]
     public EventCallback<(bool modified, int index)> AnnotationActivated { get; set; }
@@ -64,9 +80,13 @@
     static string? GetHover(IReadOnlyList<EditorAnnotation>? annotations, int index) =>
         annotations is not null && index >= 0 && index < annotations.Count ? annotations[index].Hover?.Invoke() : null;
 
+    protected override void OnInitialized() =>
+        hideUnchanged = Session.Platform.GetSetting("FoldUnchangedDiffLines") is not "false";
+
     async Task OnDidInitAsync()
     {
         initialized = true;
+        await JS.InvokeVoidAsync("epicTuningTime.trackDiffNavigation", editorId, counter, hideUnchanged);
         originalSide ??= DotNetObjectReference.Create(new DiffSide(index => AnnotationActivated.InvokeAsync((false, index)), index => GetHover(appliedOriginalAnnotations, index)));
         modifiedSide ??= DotNetObjectReference.Create(new DiffSide(index => AnnotationActivated.InvokeAsync((true, index)), index => GetHover(appliedModifiedAnnotations, index), line => ModifiedCursorLineChanged.InvokeAsync(line)));
         await ApplyAsync();
@@ -138,6 +158,20 @@
             if (sendOriginal || sendModified)
                 await JS.InvokeAsync<bool>("epicTuningTime.setDiffAnnotations", editorId, Language, sendOriginal ? OriginalAnnotations ?? [] : null, sendModified ? ModifiedAnnotations ?? [] : null, originalSide, modifiedSide);
         }
+    }
+
+    async Task NavigateAsync(bool next)
+    {
+        if (initialized)
+            await JS.InvokeVoidAsync("epicTuningTime.navigateDiff", editorId, next);
+    }
+
+    async Task OnHideUnchangedChangedAsync(bool hide)
+    {
+        hideUnchanged = hide;
+        Session.Platform.SetSetting("FoldUnchangedDiffLines", hide ? null : "false");
+        if (initialized)
+            await JS.InvokeVoidAsync("epicTuningTime.setDiffHideUnchanged", editorId, hide);
     }
 
     public async Task RevealAsync(int originalLine, int modifiedLine)

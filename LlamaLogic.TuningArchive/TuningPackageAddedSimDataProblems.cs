@@ -39,5 +39,10 @@ public enum TuningPackageAddedSimDataProblems
     /// <summary>
     /// It couldn't be checked, because it couldn't be read or SimData couldn't be generated from its tuning
     /// </summary>
-    Unchecked = 32
+    Unchecked = 32,
+
+    /// <summary>
+    /// The package has no SimData for the tuning, but the game has SimData for every tuning of its instance class
+    /// </summary>
+    MissingSimData = 64
 }

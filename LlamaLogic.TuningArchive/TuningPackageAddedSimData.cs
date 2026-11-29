@@ -5,10 +5,11 @@ namespace LlamaLogic.TuningArchive;
 /// </summary>
 /// <remarks>
 /// The tuning descriptions say which columns the game version expects, so SimData made for an older version can be found missing columns without the game having SimData for the tuning.
+/// Tuning the package has no SimData for is included when the game has SimData for every tuning of its instance class.
 /// </remarks>
 public sealed class TuningPackageAddedSimData
 {
-    internal TuningPackageAddedSimData(ResourceKey key, ResourceKey tuningKey, string? name, bool hasScriptBeside, string? problem, SimDataModel? simData, SimDataModel? generated, Func<string, bool> isReliable, Func<string, bool> isSet, IReadOnlyList<(string name, string value)> leftOutTunables, ReadOnlyMemory<byte>? amendedTuning, SimDataModel? amendedGenerated)
+    internal TuningPackageAddedSimData(ResourceKey key, ResourceKey tuningKey, string? name, bool hasScriptBeside, string? problem, SimDataModel? simData, SimDataModel? generated, Func<string, bool> isReliable, Func<string, bool> isSet, IReadOnlyList<(string name, string value)> leftOutTunables, ReadOnlyMemory<byte>? amendedTuning, SimDataModel? amendedGenerated, TuningSimDataClass? missingSimData = null)
     {
         Key = key;
         TuningKey = tuningKey;
@@ -20,7 +21,19 @@ public sealed class TuningPackageAddedSimData
         this.isSet = isSet;
         this.amendedTuning = amendedTuning;
         this.amendedGenerated = amendedGenerated;
+        this.missingSimData = missingSimData;
         LeftOutTunables = [.. leftOutTunables.Select(tunable => $"{tunable.name} ({tunable.value})")];
+        if (missingSimData is not null)
+        {
+            var absence = $"The package has no SimData for it, but the game has SimData for each of its {missingSimData.InstanceClass} tunings ({missingSimData.Count:N0}).";
+            Problems = problem is null && generated is not null ? TuningPackageAddedSimDataProblems.MissingSimData : TuningPackageAddedSimDataProblems.MissingSimData | TuningPackageAddedSimDataProblems.Unchecked;
+            Message = problem is null && generated is not null ? absence : $"{absence} SimData for it couldn't be generated: {problem}";
+            MissingColumns = [];
+            MistypedColumns = [];
+            ExtraColumns = [];
+            MismatchedHashes = [];
+            return;
+        }
         if (problem is not null || simData is null || generated is null)
         {
             Problems = TuningPackageAddedSimDataProblems.Unchecked;
@@ -58,6 +71,7 @@ public sealed class TuningPackageAddedSimData
     readonly SimDataModel? generated;
     readonly Func<string, bool> isReliable;
     readonly Func<string, bool> isSet;
+    readonly TuningSimDataClass? missingSimData;
     readonly Dictionary<TuningPackageAddedSimDataFixes, TuningPackageAddedSimDataPlan> plans = [];
     readonly SimDataModel? simData;
 
@@ -72,7 +86,7 @@ public sealed class TuningPackageAddedSimData
     public bool HasScriptBeside { get; }
 
     /// <summary>
-    /// Gets the key of the SimData
+    /// Gets the key of the SimData, or, if the package has no SimData for the tuning, the key SimData for it is added at
     /// </summary>
     public ResourceKey Key { get; }
 
@@ -156,6 +170,17 @@ public sealed class TuningPackageAddedSimData
 
     TuningPackageAddedSimDataPlan CreatePlan(TuningPackageAddedSimDataFixes fixes)
     {
+        if (missingSimData is not null)
+        {
+            if (generated is null || Problems.HasFlag(TuningPackageAddedSimDataProblems.Unchecked))
+                return new(TuningPackageAddedSimDataProblems.None, Problems, "Nothing is changed, because SimData for it couldn't be generated.");
+            if (!fixes.HasFlag(TuningPackageAddedSimDataFixes.AddMissingSimData))
+                return new(TuningPackageAddedSimDataProblems.None, Problems, "Nothing is changed.");
+            var (built, buildFailure) = TuningSimDataRepair.Build(generated, isReliable);
+            return built is null
+                ? new(TuningPackageAddedSimDataProblems.None, Problems, $"Nothing is changed, because {buildFailure}.")
+                : new(TuningPackageAddedSimDataProblems.MissingSimData, TuningPackageAddedSimDataProblems.None, "The update adds SimData generated from its tuning.") { SimData = built };
+        }
         if (simData is null || generated is null || Problems is TuningPackageAddedSimDataProblems.Unchecked)
             return new(TuningPackageAddedSimDataProblems.None, Problems, "Nothing is changed, because it couldn't be checked.");
         if (Problems is TuningPackageAddedSimDataProblems.None || fixes is TuningPackageAddedSimDataFixes.None)

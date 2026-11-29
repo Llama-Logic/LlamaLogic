@@ -485,6 +485,28 @@ html, body {
     font-size: 0.8rem;
 }
 
+.ta-diff {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.ta-diff-toolbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.ta-diff-counter {
+    margin-left: 6px;
+    white-space: nowrap;
+    color: var(--mud-palette-text-secondary);
+}
+
 .ta-editor-host {
     flex: 1 1 auto;
     min-height: 0;
@@ -878,6 +900,40 @@ html, body {
     border-top: 1px solid var(--mud-palette-lines-default);
 }
 
+.ta-update-lists {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: 40%;
+    overflow: hidden;
+}
+
+.ta-update-lists > .ta-changes {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    border-bottom: none;
+}
+
+.ta-update-lists > .ta-conflicts:not(:last-child) {
+    flex: 0 1 auto;
+    max-height: 60%;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.ta-row-splitter {
+    flex: 0 0 5px;
+    cursor: row-resize;
+    touch-action: none;
+    background: var(--mud-palette-lines-default);
+    transition: background-color 0.15s;
+}
+
+.ta-row-splitter:hover, .ta-row-splitter.dragging {
+    background: var(--mud-palette-primary);
+}
+
 .ta-conflicts {
     background: color-mix(in srgb, var(--mud-palette-warning) 6%, transparent);
 }
@@ -890,6 +946,11 @@ html, body {
     padding: 4px 16px;
     font-size: 0.8rem;
     border-bottom: 1px solid var(--mud-palette-table-lines);
+    cursor: pointer;
+}
+
+.ta-conflict:hover {
+    background: var(--ett-glass-strong);
 }
 
 .ta-conflict-values {
