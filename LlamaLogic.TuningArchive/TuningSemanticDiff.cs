@@ -99,7 +99,7 @@ public static class TuningSemanticDiff
         var newerRendered = newerItems.Select(Render).ToList();
         var matches = (long)olderItems.Count * newerItems.Count <= maximumAlignmentCells
             ? Align(olderRendered, newerRendered)
-            : [];
+            : AlignLong(olderRendered, newerRendered);
         var olderPosition = 0;
         var newerPosition = 0;
         foreach (var (olderMatch, newerMatch) in matches.Append((olderItems.Count, newerItems.Count)))
@@ -116,6 +116,31 @@ public static class TuningSemanticDiff
             olderPosition = olderMatch + 1;
             newerPosition = newerMatch + 1;
         }
+    }
+
+    static List<(int older, int newer)> AlignLong(List<string> older, List<string> newer)
+    {
+        var prefix = 0;
+        while (prefix < older.Count && prefix < newer.Count && string.Equals(older[prefix], newer[prefix], StringComparison.Ordinal))
+            ++prefix;
+        var suffix = 0;
+        while (suffix < older.Count - prefix && suffix < newer.Count - prefix && string.Equals(older[^(suffix + 1)], newer[^(suffix + 1)], StringComparison.Ordinal))
+            ++suffix;
+        var olderMiddle = older.GetRange(prefix, older.Count - prefix - suffix);
+        var newerMiddle = newer.GetRange(prefix, newer.Count - prefix - suffix);
+        var middle = (long)olderMiddle.Count * newerMiddle.Count <= maximumAlignmentCells
+            ? Align(olderMiddle, newerMiddle)
+            : TuningListDiff.FindMatches(olderMiddle, newerMiddle, maximumAlignmentCells);
+        if (middle is null)
+            return [];
+        var matches = new List<(int older, int newer)>(prefix + middle.Count + suffix);
+        for (var i = 0; i < prefix; ++i)
+            matches.Add((i, i));
+        foreach (var (olderIndex, newerIndex) in middle)
+            matches.Add((olderIndex + prefix, newerIndex + prefix));
+        for (var i = suffix; i > 0; --i)
+            matches.Add((older.Count - i, newer.Count - i));
+        return matches;
     }
 
     static List<(int older, int newer)> Align(List<string> older, List<string> newer)

@@ -6,6 +6,8 @@ namespace LlamaLogic.TuningArchive;
 /// <remarks>
 /// <para>
 /// Elements are matched by name (the element of a variant by the variant's option), and list items are aligned, so that a changed item is not mistaken for one removed and another added: items are the same item when their XML is the same, or, for items with members, when at least half of their values are.
+/// When every item of a list has an enumeration member (or a <c>key</c>) whose values tell the items apart, items with the same value are the same item, however much else about them changed.
+/// Long lists are aligned around the items they have in common, so a list too long to compare item by item still merges when the changes to it are few.
 /// </para>
 /// <para>
 /// Where only one side changed an element, the merge takes that side's version.
@@ -182,8 +184,41 @@ public static class TuningMerge
         }
         var b = baseLength - prefix - suffix;
         var x = otherLength - prefix - suffix;
-        if ((long)(b + 1) * (x + 1) > maximumAlignmentCells)
+        if ((long)(b + 1) * (x + 1) <= maximumAlignmentCells)
+            AlignGap(baseSide, prefix, b, otherSide, prefix, x, map);
+        else if (TuningListDiff.FindMatches(baseSide.Texts[prefix..(prefix + b)], otherSide.Texts[prefix..(prefix + x)], maximumAlignmentCells) is not { } matches
+            || !AlignAround([.. matches.Select(match => (match.a + prefix, match.b + prefix))], baseSide, prefix, b, otherSide, prefix, x, map))
             return null;
+        if (GetKeyPairs(baseSide, otherSide) is { } keyPairs && keyPairs.Any(pair => map[pair.baseIndex] != pair.otherIndex))
+        {
+            var keyed = Enumerable.Repeat(-1, baseLength).ToArray();
+            if (AlignAround(keyPairs, baseSide, 0, baseLength, otherSide, 0, otherLength, keyed))
+                return keyed;
+        }
+        return map;
+    }
+
+    static bool AlignAround(IReadOnlyList<(int baseIndex, int otherIndex)> anchors, ListSide baseSide, int baseStart, int baseCount, ListSide otherSide, int otherStart, int otherCount, int[] map)
+    {
+        var basePosition = baseStart;
+        var otherPosition = otherStart;
+        foreach (var (baseIndex, otherIndex) in anchors.Append((baseStart + baseCount, otherStart + otherCount)))
+        {
+            var gapBase = baseIndex - basePosition;
+            var gapOther = otherIndex - otherPosition;
+            if ((long)(gapBase + 1) * (gapOther + 1) > maximumAlignmentCells)
+                return false;
+            AlignGap(baseSide, basePosition, gapBase, otherSide, otherPosition, gapOther, map);
+            if (baseIndex < baseStart + baseCount)
+                map[baseIndex] = otherIndex;
+            basePosition = baseIndex + 1;
+            otherPosition = otherIndex + 1;
+        }
+        return true;
+    }
+
+    static void AlignGap(ListSide baseSide, int baseStart, int b, ListSide otherSide, int otherStart, int x, int[] map)
+    {
         var width = x + 1;
         var cost = new int[(b + 1) * width];
         for (var i = b; i >= 0; --i)
@@ -200,26 +235,60 @@ public static class TuningMerge
                     continue;
                 }
                 var best = Math.Min(cost[(i + 1) * width + j], cost[i * width + j + 1]) + 1;
-                if (baseSide.Texts[prefix + i] == otherSide.Texts[prefix + j])
+                if (baseSide.Texts[baseStart + i] == otherSide.Texts[otherStart + j])
                     best = Math.Min(best, cost[(i + 1) * width + j + 1]);
-                else if (AreSimilar(baseSide, prefix + i, otherSide, prefix + j))
+                else if (AreSimilar(baseSide, baseStart + i, otherSide, otherStart + j))
                     best = Math.Min(best, cost[(i + 1) * width + j + 1] + 1);
                 cost[i * width + j] = best;
             }
         int p = 0, q = 0;
         while (p < b && q < x)
         {
-            var same = baseSide.Texts[prefix + p] == otherSide.Texts[prefix + q];
+            var same = baseSide.Texts[baseStart + p] == otherSide.Texts[otherStart + q];
             if (same && cost[p * width + q] == cost[(p + 1) * width + q + 1])
-                map[prefix + p++] = prefix + q++;
-            else if (!same && cost[p * width + q] == cost[(p + 1) * width + q + 1] + 1 && AreSimilar(baseSide, prefix + p, otherSide, prefix + q))
-                map[prefix + p++] = prefix + q++;
+                map[baseStart + p++] = otherStart + q++;
+            else if (!same && cost[p * width + q] == cost[(p + 1) * width + q + 1] + 1 && AreSimilar(baseSide, baseStart + p, otherSide, otherStart + q))
+                map[baseStart + p++] = otherStart + q++;
             else if (cost[p * width + q] == cost[(p + 1) * width + q] + 1)
                 ++p;
             else
                 ++q;
         }
-        return map;
+    }
+
+    static List<(int baseIndex, int otherIndex)>? GetKeyPairs(ListSide baseSide, ListSide otherSide)
+    {
+        if (baseSide.Items.Length == 0 || otherSide.Items.Length == 0 || baseSide.Items.Concat(otherSide.Items).Any(item => !item.HasElements))
+            return null;
+        foreach (var candidate in baseSide.Items[0].Elements().Where(child => !child.HasElements && (child.Name.LocalName == "E" || (child.Name.LocalName == "T" && child.Attribute("n")?.Value == "key"))).Select(child => child.Attribute("n")?.Value).OfType<string>())
+        {
+            if (GetKeys(baseSide, candidate) is not { } baseKeys || GetKeys(otherSide, candidate) is not { } otherKeys)
+                continue;
+            var otherIndexes = otherKeys.Select((key, index) => (key, index)).ToDictionary(entry => entry.key, entry => entry.index, StringComparer.Ordinal);
+            var pairs = new List<(int baseIndex, int otherIndex)>();
+            for (var index = 0; index < baseKeys.Length; ++index)
+                if (otherIndexes.TryGetValue(baseKeys[index], out var otherIndex))
+                    pairs.Add((index, otherIndex));
+            for (var index = 1; index < pairs.Count; ++index)
+                if (pairs[index].otherIndex <= pairs[index - 1].otherIndex)
+                    return null;
+            return pairs.Count > 0 ? pairs : null;
+        }
+        return null;
+    }
+
+    static string[]? GetKeys(ListSide side, string name)
+    {
+        var keys = new string[side.Items.Length];
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < keys.Length; ++index)
+        {
+            var matching = side.Items[index].Elements().Where(child => child.Attribute("n")?.Value == name).Take(2).ToList();
+            if (matching.Count != 1 || matching[0].HasElements || !seen.Add(matching[0].Value))
+                return null;
+            keys[index] = matching[0].Value;
+        }
+        return keys;
     }
 
     static List<XElement>[] GetInsertions(int[] map, XElement[] items)

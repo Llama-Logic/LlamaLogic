@@ -190,4 +190,46 @@ public class TuningMergeTests
         CollectionAssert.AreEqual(new[] { 0, 1 }, byGame.Conflicts.Select(conflict => conflict.Index).ToArray());
         Assert.AreEqual(Wrap("<T n=\"a\">2</T><T n=\"b\">3</T>"), Merge(baseBody, modBody, gameBody, conflict => conflict.Index == 0 ? TuningMergeChoice.Mod : TuningMergeChoice.Game).Text);
     }
+
+    [TestMethod]
+    public void ALongListWithChangesThroughoutIsMerged()
+    {
+        var values = Enumerable.Range(1, 3000).ToList();
+        var mod = values.Select(value => value is 11 or 2990 ? -value : value).ToList();
+        mod.Insert(2000, 5000);
+        var game = values.Where(value => value != 2901).Select(value => value == 1501 ? -1501 : value).ToList();
+        var expected = game.Select(value => value is 11 or 2990 ? -value : value).ToList();
+        expected.Insert(2000, 5000);
+        var result = Merge(List([.. values]), List([.. mod]), List([.. game]));
+        Assert.AreEqual(0, result.Conflicts.Count);
+        Assert.AreEqual(Wrap(List([.. expected])), result.Text);
+    }
+
+    static string Language(string language, IEnumerable<string> names) =>
+        $"<U><E n=\"language\">{language}</E><U n=\"random_name_tuning\"><L n=\"names\">{string.Concat(names.Select(name => $"<T>{name}</T>"))}</L></U></U>";
+
+    [TestMethod]
+    public void AnItemWithTheSameEnumerationValueIsTheSameItemHoweverMuchElseChanged()
+    {
+        var english = Language("ENGLISH", ["Ann", "Bob"]);
+        var portuguese = Enumerable.Range(1, 10).Select(index => $"Nome{index}").ToList();
+        var result = Merge(
+            $"<L n=\"tuning\">{english}{Language("PORTUGUESE_BRAZILIAN", portuguese)}</L>",
+            $"<L n=\"tuning\">{english}{Language("PORTUGUESE_BRAZILIAN", [.. portuguese, .. Enumerable.Range(11, 40).Select(index => $"Nome{index}")])}</L>",
+            $"<L n=\"tuning\">{english}{Language("PORTUGUESE_BRAZILIAN", [.. portuguese, "Novo"])}</L>");
+        Assert.AreEqual(0, result.Conflicts.Count);
+        Assert.AreEqual(Wrap($"<L n=\"tuning\">{english}{Language("PORTUGUESE_BRAZILIAN", [.. portuguese, "Novo", .. Enumerable.Range(11, 40).Select(index => $"Nome{index}")])}</L>"), result.Text);
+    }
+
+    [TestMethod]
+    public void AnEnumerationValueThatIsNotUniqueDoesNotMatchItems()
+    {
+        var portuguese = Enumerable.Range(1, 10).Select(index => $"Nome{index}").ToList();
+        var other = Language("PORTUGUESE_BRAZILIAN", ["Outro"]);
+        var result = Merge(
+            $"<L n=\"tuning\">{other}{Language("PORTUGUESE_BRAZILIAN", portuguese)}</L>",
+            $"<L n=\"tuning\">{other}{Language("PORTUGUESE_BRAZILIAN", [.. portuguese, .. Enumerable.Range(11, 40).Select(index => $"Nome{index}")])}</L>",
+            $"<L n=\"tuning\">{other}{Language("PORTUGUESE_BRAZILIAN", [.. portuguese, "Novo"])}</L>");
+        Assert.AreEqual(TuningMergeConflictKind.ModRemovedGameChanged, result.Conflicts.Single().Kind);
+    }
 }

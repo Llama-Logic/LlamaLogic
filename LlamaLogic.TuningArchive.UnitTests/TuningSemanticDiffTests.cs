@@ -79,4 +79,25 @@ public class TuningSemanticDiffTests
         Assert.AreEqual("Old_Name", change.OldValue);
         Assert.AreEqual("New_Name", change.NewValue);
     }
+
+    [TestMethod]
+    public void AnItemRemovedFromTheMiddleOfAListTooLongToAlignWholeIsTheOnlyChange()
+    {
+        var values = Enumerable.Range(1, 3000).ToList();
+        var newer = values.Where(value => value != 1501).ToList();
+        var change = Compare($"<L n=\"items\">{string.Concat(values.Select(value => $"<T>{value}</T>"))}</L>", $"<L n=\"items\">{string.Concat(newer.Select(value => $"<T>{value}</T>"))}</L>").Single();
+        Assert.AreEqual(TuningSemanticChangeKind.Removed, change.Kind);
+        Assert.AreEqual("items[1500]", change.Path);
+        Assert.AreEqual("1501", change.OldValue);
+    }
+
+    [TestMethod]
+    public void AListTooLongToAlignWholeIsAlignedAroundWhatBothVersionsShare()
+    {
+        var values = Enumerable.Range(1, 3000).ToList();
+        var newer = values.Where(value => value != 2901).Select(value => value == 1501 ? -1 : value).ToList();
+        newer.Insert(11, 5000);
+        var changes = Compare($"<L n=\"items\">{string.Concat(values.Select(value => $"<T>{value}</T>"))}</L>", $"<L n=\"items\">{string.Concat(newer.Select(value => $"<T>{value}</T>"))}</L>");
+        CollectionAssert.AreEqual(new[] { "Added items[11] 5000", "Changed items[1501] 1501 -1", "Removed items[2900] 2901" }, changes.Select(change => $"{change.Kind} {change.Path} {string.Join(" ", new[] { change.OldValue, change.NewValue }.OfType<string>())}").ToArray());
+    }
 }
